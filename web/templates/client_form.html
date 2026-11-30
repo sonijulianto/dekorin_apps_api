@@ -52,13 +52,23 @@
         <div class="min-w-0">
           <h1 class="font-bold text-slate-900 text-sm leading-tight truncate">{{.CompanyName}}</h1>
           <p class="text-[11px] text-[#C59563] font-semibold tracking-wide">
-            {{if .IsLocked}}Ringkasan Konfirmasi Acara{{else}}Formulir Isian Data Acara{{end}}
+            {{if .IsLocked}}{{if .IsPendingApproval}}Pesanan Menunggu Konfirmasi{{else}}Ringkasan Konfirmasi Acara{{end}}{{else if .IsStaticMode}}Formulir Pemesanan Acara{{else}}Formulir Isian Data Acara{{end}}
           </p>
         </div>
       </div>
       {{if .IsLocked}}
+        {{if .IsPendingApproval}}
+        <span class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 bg-amber-50 text-amber-700 rounded-full border border-amber-200 shrink-0">
+          <i class="fi fi-rr-time-half-past"></i> Menunggu Konfirmasi
+        </span>
+        {{else}}
         <span class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-full border border-emerald-200 shrink-0">
           <i class="fi fi-rr-lock"></i> Terkonfirmasi
+        </span>
+        {{end}}
+      {{else if .IsStaticMode}}
+        <span class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 bg-[#F9F3EC] text-[#C59563] rounded-full border border-[#D4A574]/30 shrink-0">
+          <i class="fi fi-rr-document"></i> Form Pemesanan
         </span>
       {{else}}
         <span class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 bg-amber-50 text-amber-700 rounded-full border border-amber-200 shrink-0">
@@ -80,7 +90,7 @@
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-[10px] uppercase font-bold tracking-widest text-white/90 bg-black/15 px-2.5 py-1 rounded-full">
-              Form Data Acara Klien
+              {{if .IsStaticMode}}Form Pemesanan Klien{{else}}Form Data Acara Klien{{end}}
             </span>
             {{if .EventTypeLabel}}
             <span class="text-[10px] uppercase font-bold tracking-wider text-[#2C2C2C] bg-white/95 px-2.5 py-1 rounded-full shadow-2xs">
@@ -88,19 +98,37 @@
             </span>
             {{end}}
           </div>
+          {{if and (not .IsStaticMode) .FormToken}}
           <span class="text-[11px] font-mono text-white/90">ID: {{.FormToken}}</span>
+          {{end}}
         </div>
         <h2 class="font-serif-title text-xl sm:text-2xl font-bold leading-snug text-white">
           {{if .ClientName}}Halo Kak {{.ClientName}},{{else}}Lengkapi Data Acara Anda{{end}}
         </h2>
         <p class="text-xs text-white/90 leading-relaxed">
+          {{if .IsStaticMode}}
+          Silakan pilih jenis acara dan lengkapi detail pemesanan bertanda wajib (<span class="font-bold text-white">*</span>). Setelah dikirim, admin {{.CompanyName}} akan segera mengonfirmasi pesanan Anda.
+          {{else}}
           Mohon lengkapi daftar isian bertanda wajib (<span class="font-bold text-white">*</span>) di bawah ini. Setelah semua data wajib terkirim, halaman ini otomatis terkunci menjadi ringkasan konfirmasi resmi.
+          {{end}}
         </p>
       </div>
     </div>
 
     <!-- Container Form Dinamis -->
     <form id="dynamicClientForm" onsubmit="handleSubmitClientForm(event)" class="space-y-4" novalidate>
+      <input type="text" id="websiteHpField" name="website_hp" tabindex="-1" autocomplete="off" class="hidden" aria-hidden="true">
+
+      {{if .IsStaticMode}}
+      <div id="eventTemplateSwitcherBox" class="hidden bg-white rounded-2xl border border-[#D4A574]/25 p-4 space-y-2.5 shadow-2xs">
+        <div class="flex items-center gap-2 text-xs font-bold text-slate-800">
+          <i class="fi fi-rr-calendar-lines text-[#C59563]"></i>
+          <span>Pilih Jenis Acara</span>
+        </div>
+        <div id="eventTemplatePills" class="flex flex-wrap gap-2"></div>
+      </div>
+      {{end}}
+
       <div id="dynamicFieldsContainer" class="space-y-4">
         <div class="p-8 text-center bg-white rounded-2xl border border-slate-100 text-xs text-slate-400">
           Memuat formulir isian...
@@ -142,12 +170,34 @@
 
   <script>
     const FORM_TOKEN = "{{.FormToken}}";
+    const IS_STATIC_MODE = {{.IsStaticMode}};
+    const ORDER_SLUG = "{{.OrderSlug}}";
+    const CURRENT_EVENT_TYPE = "{{.EventType}}";
+    const EVENT_TEMPLATES = {{.EventTemplatesJSON}} || [];
     const SHOW_PRICE = {{.ShowPrice}};
     const FIELDS_CONFIG = {{.FieldsJSON}} || [];
     const INITIAL_VALUES = {{.InitialValuesJSON}} || {};
     const PACKAGES_DATA = {{.PackagesJSON}} || [];
     const MODELS_DATA = {{.ModelsJSON}} || [];
     const ADDONS_DATA = {{.AddonsJSON}} || [];
+
+    function renderEventTemplateSwitcher() {
+      if (!IS_STATIC_MODE || !Array.isArray(EVENT_TEMPLATES) || EVENT_TEMPLATES.length <= 1) return;
+      const box = document.getElementById('eventTemplateSwitcherBox');
+      const pills = document.getElementById('eventTemplatePills');
+      if (!box || !pills) return;
+
+      box.classList.remove('hidden');
+      pills.innerHTML = EVENT_TEMPLATES.map(t => {
+        const et = t.event_type || '';
+        const isActive = et === CURRENT_EVENT_TYPE;
+        const targetUrl = et ? `/order/${encodeURIComponent(ORDER_SLUG)}/${encodeURIComponent(et)}` : `/order/${encodeURIComponent(ORDER_SLUG)}`;
+        const cls = isActive
+          ? 'bg-gradient-to-r from-[#C59563] to-[#D4A574] text-white border-transparent shadow-xs'
+          : 'bg-[#FAF7F2] text-slate-700 border-[#D4A574]/25 hover:border-[#C59563]';
+        return `<a href="${targetUrl}" class="px-3 py-1.5 rounded-full text-xs font-semibold border transition ${cls}">${escapeHtml(t.event_label || 'Umum')}</a>`;
+      }).join('');
+    }
 
     const formState = {
       values: { ...INITIAL_VALUES },
@@ -504,7 +554,10 @@
       formData.append('image', input.files[0]);
 
       try {
-        const res = await fetch(`/api/client-form/${encodeURIComponent(FORM_TOKEN)}/upload`, {
+        const uploadEndpoint = IS_STATIC_MODE
+          ? `/api/order/${encodeURIComponent(ORDER_SLUG)}/upload`
+          : `/api/client-form/${encodeURIComponent(FORM_TOKEN)}/upload`;
+        const res = await fetch(uploadEndpoint, {
           method: 'POST',
           body: formData
         });
@@ -561,6 +614,7 @@
         quantity: qty
       }));
 
+      const hpInput = document.getElementById('websiteHpField');
       const payload = {
         client_name: formState.values.client_name || '',
         client_phone: formState.values.client_phone || '',
@@ -575,14 +629,19 @@
         color_preference: formState.values.color_preference || '',
         reference_photo_url: formState.values.reference_photo_url || '',
         notes: formState.values.notes || '',
-        custom_answers: formState.values
+        custom_answers: formState.values,
+        event_type: CURRENT_EVENT_TYPE || '',
+        website_hp: hpInput ? hpInput.value : ''
       };
 
       btn.disabled = true;
-      btn.innerHTML = `<span>⏳</span><span>Menyimpan & Mengunci Data...</span>`;
+      btn.innerHTML = `<i class="fi fi-rr-spinner animate-spin"></i><span>Menyimpan & Mengirim Data...</span>`;
 
       try {
-        const res = await fetch(`/api/client-form/${encodeURIComponent(FORM_TOKEN)}`, {
+        const submitEndpoint = IS_STATIC_MODE
+          ? `/api/order/${encodeURIComponent(ORDER_SLUG)}/submit`
+          : `/api/client-form/${encodeURIComponent(FORM_TOKEN)}`;
+        const res = await fetch(submitEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -590,8 +649,12 @@
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'Gagal menyimpan data');
 
-        // Reload agar langsung berubah menjadi Ringkasan Konfirmasi (Terkunci)
-        window.location.reload();
+        if (IS_STATIC_MODE) {
+          window.location.href = json.redirect_url || (`/form/${encodeURIComponent(json.form_token)}`);
+        } else {
+          // Reload agar langsung berubah menjadi Ringkasan Konfirmasi (Terkunci)
+          window.location.reload();
+        }
       } catch (err) {
         errBox.innerHTML = `<p>${escapeHtml(err.message)}</p>`;
         errBox.classList.remove('hidden');
@@ -600,6 +663,7 @@
       }
     }
 
+    renderEventTemplateSwitcher();
     renderDynamicForm();
   </script>
 
@@ -609,6 +673,16 @@
   <!-- ================================================================ -->
   <main class="max-w-lg mx-auto px-4 mt-5 space-y-4">
 
+    {{if .IsPendingApproval}}
+    <!-- Notice Menunggu Konfirmasi Admin -->
+    <div class="no-print p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5 shadow-2xs">
+      <span class="text-base shrink-0 text-amber-600"><i class="fi fi-rr-time-half-past"></i></span>
+      <div class="leading-relaxed">
+        <span class="font-bold block">Pesanan Terkirim & Menunggu Konfirmasi Admin</span>
+        <span class="text-[11px] text-amber-700">Data pesanan Anda sudah kami terima. Admin {{.CompanyName}} akan segera memeriksa ketersediaan jadwal dan menghubungi Anda melalui WhatsApp.</span>
+      </div>
+    </div>
+    {{else}}
     <!-- Notice Terkunci -->
     <div class="no-print p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-start gap-2.5 shadow-2xs">
       <span class="text-base shrink-0 text-emerald-600"><i class="fi fi-rr-lock"></i></span>
@@ -617,6 +691,7 @@
         <span class="text-[11px] text-emerald-700">Seluruh isian telah diterima dan dikunci sebagai ringkasan resmi. Jika ada perubahan atau tambahan, silakan ajukan langsung ke admin via WhatsApp di bawah.</span>
       </div>
     </div>
+    {{end}}
 
     <!-- HERO CARD: JUDUL BACKDROP & PEMESAN -->
     <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#C59563] via-[#D4A574] to-[#B88755] text-white p-6 shadow-xl shadow-[#D4A574]/20">

@@ -133,4 +133,6 @@ type SubmitClientFormRequest struct {
 	Notes             string               `json:"notes"`
 	ReferencePhotoURL string               `json:"reference_photo_url"`
 	CustomAnswers     map[string]string    `json:"custom_answers"`
+	EventType         string               `json:"event_type"`
+	WebsiteHP         string               `json:"website_hp"`
 }

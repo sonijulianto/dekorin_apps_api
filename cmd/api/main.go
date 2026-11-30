@@ -173,6 +173,10 @@ func main() {
 	api.Post("/company/form-config/reset", middleware.Protected(), middleware.RequireRole("owner", "admin"), handlers.ResetCompanyFormConfig)
 	api.Delete("/company/form-config", middleware.Protected(), middleware.RequireRole("owner", "admin"), handlers.DeleteCompanyFormConfigTemplate)
 
+	// Static Client Form routes (Link Form Permanen per Company / Sub-Brand)
+	api.Get("/company/static-form-links", middleware.Protected(), middleware.RequireVendor(), handlers.GetStaticFormLinks)
+	api.Put("/company/static-form-settings", middleware.Protected(), middleware.RequireRole("owner", "admin"), handlers.UpdateStaticFormSettings)
+
 	// User routes
 	api.Get("/users", middleware.Protected(), middleware.RequireVendor(), handlers.GetAllUsers)
 	api.Post("/users", middleware.Protected(), middleware.RequireVendor(), handlers.CreateUser)
@@ -185,9 +189,11 @@ func main() {
 	// Agenda routes
 	api.Get("/agendas", middleware.Protected(), middleware.RequireVendor(), handlers.GetAgendas)
 	api.Get("/agendas/pending-links", middleware.Protected(), middleware.RequireVendor(), handlers.GetPendingClientLinks)
+	api.Get("/agendas/incoming-orders", middleware.Protected(), middleware.RequireVendor(), handlers.GetIncomingOrders)
 	api.Post("/agendas/generate-link", middleware.Protected(), middleware.RequireVendor(), handlers.GenerateClientFormLink)
 	api.Post("/agendas", middleware.Protected(), middleware.RequireVendor(), handlers.CreateAgenda)
 	api.Put("/agendas/:id", middleware.Protected(), middleware.RequireVendor(), handlers.UpdateAgenda)
+	api.Post("/agendas/:id/approve-incoming", middleware.Protected(), middleware.RequireVendor(), handlers.ApproveIncomingOrder)
 	api.Post("/agendas/:id/unlock-form", middleware.Protected(), middleware.RequireVendor(), handlers.UnlockAgendaForm)
 	api.Put("/agendas/:id/schedule", middleware.Protected(), middleware.RequireVendor(), handlers.UpdateAgendaSchedule)
 	api.Put("/agendas/:id/location", middleware.Protected(), middleware.RequireVendor(), handlers.UpdateAgendaLocation)
@@ -357,6 +363,12 @@ func main() {
 	api.Post("/client-form/:token", formLimiter, handlers.SubmitClientForm)              // Submit form API
 	api.Post("/client-form/:token/upload", formLimiter, handlers.UploadClientFormMedia)  // Public image upload for client form
 	api.Get("/agendas/:id/client-form", middleware.Protected(), middleware.RequireVendor(), handlers.GetClientFormByAgendaID) // Fetch submitted form for Flutter app
+
+	// Static Order Web Form routes (https://dekorin.my.id/order/:slug)
+	app.Get("/order/:slug", formLimiter, handlers.ShowStaticOrderForm)
+	app.Get("/order/:slug/:event_type", formLimiter, handlers.ShowStaticOrderForm)
+	api.Post("/order/:slug/submit", formLimiter, handlers.SubmitStaticOrderForm)
+	api.Post("/order/:slug/upload", formLimiter, handlers.UploadStaticOrderMedia)
 
 	// Rate Limiter khusus Portal Kelola Undangan Pengantin (90 req/menit agar upload banyak foto galeri lancar)
 	portalLimiter := limiter.New(limiter.Config{

@@ -56,6 +56,7 @@ type Agenda struct {
 	FormToken            string      `gorm:"type:varchar(50);uniqueIndex" json:"form_token"`
 	FormStatus           string      `gorm:"type:varchar(50);default:'pending'" json:"form_status"` // pending, filled
 	IsFormDraft          bool        `gorm:"default:false;index" json:"is_form_draft"`
+	OrderSource          string      `gorm:"type:varchar(30);default:'manual';index" json:"order_source"`
 	DpAmount             float64     `gorm:"type:decimal(15,2);default:0" json:"dp_amount"`
 	WeddingPlanID        string      `gorm:"type:varchar(50);index;default:''" json:"wedding_plan_id"`
 	Notes                string           `gorm:"type:text" json:"notes"`

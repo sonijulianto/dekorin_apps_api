@@ -72,6 +72,9 @@ type BookingDetailViewData struct {
 	FormToken              string
 	FormStatus             string
 	IsLocked               bool
+	IsPendingApproval      bool
+	IsStaticMode           bool
+	OrderSlug              string
 	ShowPrice              bool
 	HasValidEventDate      bool
 	CustomAnswers          []models.CustomFormAnswer
@@ -80,6 +83,73 @@ type BookingDetailViewData struct {
 	PackagesJSON           template.JS
 	ModelsJSON             template.JS
 	AddonsJSON             template.JS
+	EventTemplatesJSON     template.JS
+}
+
+func cleanPhoneForWhatsApp(raw string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, raw)
+	if strings.HasPrefix(clean, "0") {
+		clean = "62" + clean[1:]
+	}
+	return clean
+}
+
+func loadFormCatalog(companyID, brandID string) ([]models.Package, []models.DecorationModel, []models.Addon) {
+	var packagesList []models.Package
+	var modelsList []models.DecorationModel
+	var addonsList []models.Addon
+
+	pkgQuery := config.DB.Preload("PackageModels").Where("company_id = ?", companyID)
+	if brandID != "" {
+		pkgQuery = pkgQuery.Where("brand_id = ? OR brand_id = '' OR brand_id IS NULL", brandID)
+	} else {
+		pkgQuery = pkgQuery.Where("brand_id = '' OR brand_id IS NULL")
+	}
+	pkgQuery.Order("sort_order ASC, created_at ASC").Find(&packagesList)
+
+	modQuery := config.DB.Where("company_id = ?", companyID)
+	if brandID != "" {
+		modQuery = modQuery.Where("brand_id = ? OR brand_id = '' OR brand_id IS NULL", brandID)
+	} else {
+		modQuery = modQuery.Where("brand_id = '' OR brand_id IS NULL")
+	}
+	modQuery.Order("sort_order ASC, created_at ASC").Find(&modelsList)
+
+	config.DB.Where("company_id = ?", companyID).Order("sort_order ASC, created_at ASC").Find(&addonsList)
+	return packagesList, modelsList, addonsList
+}
+
+func populateAgendaPickListIfEmpty(agenda models.Agenda) {
+	if strings.TrimSpace(agenda.ModelID) == "" {
+		return
+	}
+	var propCount int64
+	config.DB.Model(&models.AgendaProperty{}).Where("agenda_id = ?", agenda.ID).Count(&propCount)
+	if propCount > 0 {
+		return
+	}
+	var modelProps []models.DecorationModelProperty
+	config.DB.Where("decoration_model_id = ?", agenda.ModelID).Find(&modelProps)
+	for _, mp := range modelProps {
+		item := models.AgendaProperty{
+			ID:         fmt.Sprintf("ap_%s", uuid.New().String()[:8]),
+			CompanyID:  agenda.CompanyID,
+			AgendaID:   agenda.ID,
+			PropertyID: mp.PropertyID,
+			Qty:        mp.DefaultQty,
+			Notes:      mp.Notes,
+			IsPacked:   false,
+			IsReturned: false,
+			CreatedAt:  time.Now(),
+			UpdatedAt:  time.Now(),
+		}
+		config.DB.Create(&item)
+	}
 }
 
 func formatRupiahID(val float64) string {
@@ -252,15 +322,7 @@ func ShowClientForm(c *fiber.Ctx) error {
 	}
 
 	// Bersihkan nomor WhatsApp vendor
-	companyPhoneClean := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' {
-			return r
-		}
-		return -1
-	}, displayCompanyPhone)
-	if strings.HasPrefix(companyPhoneClean, "0") {
-		companyPhoneClean = "62" + companyPhoneClean[1:]
-	}
+	companyPhoneClean := cleanPhoneForWhatsApp(displayCompanyPhone)
 
 	// Ambil Konfigurasi Form Dinamis sesuai Company, Sub-Brand & Jenis Acara
 	formCfg, _ := GetEffectiveFormConfig(agenda.CompanyID, agenda.BrandID, agenda.EventType)
@@ -357,23 +419,7 @@ func ShowClientForm(c *fiber.Ctx) error {
 	var addonsList []models.Addon
 
 	if !isLocked {
-		pkgQuery := config.DB.Preload("PackageModels").Where("company_id = ?", agenda.CompanyID)
-		if agenda.BrandID != "" {
-			pkgQuery = pkgQuery.Where("brand_id = ? OR brand_id = '' OR brand_id IS NULL", agenda.BrandID)
-		} else {
-			pkgQuery = pkgQuery.Where("brand_id = '' OR brand_id IS NULL")
-		}
-		pkgQuery.Order("sort_order ASC, created_at ASC").Find(&packagesList)
-
-		modQuery := config.DB.Where("company_id = ?", agenda.CompanyID)
-		if agenda.BrandID != "" {
-			modQuery = modQuery.Where("brand_id = ? OR brand_id = '' OR brand_id IS NULL", agenda.BrandID)
-		} else {
-			modQuery = modQuery.Where("brand_id = '' OR brand_id IS NULL")
-		}
-		modQuery.Order("sort_order ASC, created_at ASC").Find(&modelsList)
-
-		config.DB.Where("company_id = ?", agenda.CompanyID).Order("sort_order ASC, created_at ASC").Find(&addonsList)
+		packagesList, modelsList, addonsList = loadFormCatalog(agenda.CompanyID, agenda.BrandID)
 	}
 
 	// Siapkan nilai awal untuk setiap field aktif agar pre-filled saat client mengisi
@@ -502,6 +548,9 @@ func ShowClientForm(c *fiber.Ctx) error {
 		FormToken:              agenda.FormToken,
 		FormStatus:             agenda.FormStatus,
 		IsLocked:               isLocked,
+		IsPendingApproval:      agenda.IsFormDraft && strings.EqualFold(agenda.FormStatus, "filled"),
+		IsStaticMode:           false,
+		OrderSlug:              "",
 		ShowPrice:              formCfg.ShowPrice,
 		HasValidEventDate:      hasValidDate,
 		CustomAnswers:          summaryAnswers,
@@ -510,6 +559,7 @@ func ShowClientForm(c *fiber.Ctx) error {
 		PackagesJSON:           template.JS(pkgsBytes),
 		ModelsJSON:             template.JS(modsBytes),
 		AddonsJSON:             template.JS(addonsBytes),
+		EventTemplatesJSON:     template.JS("[]"),
 	}
 
 	tmpl, err := template.ParseFiles("web/templates/client_form.html")
@@ -547,6 +597,10 @@ func UploadClientFormMedia(c *fiber.Ctx) error {
 		})
 	}
 
+	return handleClientFormImageUpload(c)
+}
+
+func handleClientFormImageUpload(c *fiber.Ctx) error {
 	file, err := c.FormFile("image")
 	if err != nil {
 		file, err = c.FormFile("file")
@@ -628,7 +682,57 @@ func SubmitClientForm(c *fiber.Ctx) error {
 		})
 	}
 
-	// Gabungkan input nilai ke dalam peta nilai efektif (mengutamakan request terbaru, fallback nilai lama di agenda)
+	formSnapshot, missingRequired, finalTotal := applyClientFormSubmission(&agenda, formCfg, req)
+	if len(missingRequired) > 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":          fmt.Sprintf("Mohon lengkapi kolom wajib: %s", strings.Join(missingRequired, ", ")),
+			"missing_fields": missingRequired,
+		})
+	}
+
+	// Upsert ClientForm
+	var existingForm models.ClientForm
+	err := config.DB.Where("agenda_id = ?", agenda.ID).First(&existingForm).Error
+	if err == nil {
+		formSnapshot.ID = existingForm.ID
+		if err := config.DB.Save(&formSnapshot).Error; err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Gagal memperbarui data form",
+			})
+		}
+	} else {
+		if err := config.DB.Create(&formSnapshot).Error; err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Gagal menyimpan data form",
+			})
+		}
+	}
+
+	// Aktifkan ke Agenda utama & kunci form sebagai ringkasan konfirmasi
+	agenda.IsFormDraft = false
+	agenda.FormStatus = "filled"
+	if !hasValidAgendaDate(agenda.EventDateTime) {
+		agenda.EventDateTime = time.Now().Add(24 * time.Hour)
+	}
+	agenda.UpdatedAt = time.Now()
+	if err := config.DB.Save(&agenda).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Gagal memperbarui status agenda",
+		})
+	}
+
+	// Auto-populate Pick List jika model dipilih dan belum ada item pick list
+	populateAgendaPickListIfEmpty(agenda)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"message":     "Form berhasil dikirim dan terkonfirmasi!",
+		"total_price": finalTotal,
+		"locked":      true,
+	})
+}
+
+// applyClientFormSubmission memvalidasi input form dinamis, memperbarui field Agenda, dan membangun snapshot ClientForm.
+func applyClientFormSubmission(agenda *models.Agenda, formCfg models.CompanyFormConfig, req models.SubmitClientFormRequest) (models.ClientForm, []string, float64) {
 	getEffectiveVal := func(key string) string {
 		if req.CustomAnswers != nil {
 			if v, ok := req.CustomAnswers[key]; ok {
@@ -692,7 +796,7 @@ func SubmitClientForm(c *fiber.Ctx) error {
 				return strings.TrimSpace(req.SpecialRequests)
 			}
 		}
-		return getSystemFieldValue(agenda, key)
+		return getSystemFieldValue(*agenda, key)
 	}
 
 	// Validasi seluruh field aktif yang bertanda Required
@@ -706,10 +810,7 @@ func SubmitClientForm(c *fiber.Ctx) error {
 		}
 	}
 	if len(missingRequired) > 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":          fmt.Sprintf("Mohon lengkapi kolom wajib: %s", strings.Join(missingRequired, ", ")),
-			"missing_fields": missingRequired,
-		})
+		return models.ClientForm{}, missingRequired, 0
 	}
 
 	// Update field-field pokok pada Agenda
@@ -767,7 +868,7 @@ func SubmitClientForm(c *fiber.Ctx) error {
 	packageName := agenda.PackageName
 	if packageID != "" {
 		var selectedPkg models.Package
-		if err := config.DB.Where("id = ?", packageID).First(&selectedPkg).Error; err == nil {
+		if err := config.DB.Where("id = ? AND company_id = ?", packageID, agenda.CompanyID).First(&selectedPkg).Error; err == nil {
 			packagePrice = selectedPkg.BasePrice
 			packageName = selectedPkg.Name
 			agenda.PackageID = packageID
@@ -790,7 +891,7 @@ func SubmitClientForm(c *fiber.Ctx) error {
 	modelName := agenda.ModelName
 	if modelID != "" {
 		var decorModel models.DecorationModel
-		if err := config.DB.Where("id = ?", modelID).First(&decorModel).Error; err == nil {
+		if err := config.DB.Where("id = ? AND company_id = ?", modelID, agenda.CompanyID).First(&decorModel).Error; err == nil {
 			modelName = decorModel.Name
 			agenda.ModelID = decorModel.ID
 			agenda.ModelName = decorModel.Name
@@ -829,7 +930,7 @@ func SubmitClientForm(c *fiber.Ctx) error {
 		}
 		if len(ids) > 0 {
 			var addons []models.Addon
-			config.DB.Where("id IN ?", ids).Find(&addons)
+			config.DB.Where("id IN ? AND company_id = ?", ids, agenda.CompanyID).Find(&addons)
 			for _, a := range addons {
 				qty := qtyMap[a.ID]
 				if qty <= 0 {
@@ -846,7 +947,7 @@ func SubmitClientForm(c *fiber.Ctx) error {
 		}
 	} else if len(req.AddonIDs) > 0 {
 		var addons []models.Addon
-		config.DB.Where("id IN ?", req.AddonIDs).Find(&addons)
+		config.DB.Where("id IN ? AND company_id = ?", req.AddonIDs, agenda.CompanyID).Find(&addons)
 		for _, a := range addons {
 			addonsPrice += a.Price
 			selectedAddonNames = append(selectedAddonNames, fmt.Sprintf("%s (%s)", a.Name, formatRupiahID(a.Price)))
@@ -897,107 +998,30 @@ func SubmitClientForm(c *fiber.Ctx) error {
 	}
 	customAnswersBytes, _ := json.Marshal(customAnswers)
 
-	// Upsert ClientForm
-	var existingForm models.ClientForm
-	err := config.DB.Where("agenda_id = ?", agenda.ID).First(&existingForm).Error
-	if err == nil {
-		existingForm.ClientName = agenda.ClientName
-		existingForm.ClientPhone = agenda.ClientPhone
-		existingForm.BackdropTitle = agenda.BackdropTitle
-		existingForm.EventDateTime = getEffectiveVal("event_date_time")
-		existingForm.MapsURL = agenda.MapsURL
-		existingForm.PackageID = packageID
-		existingForm.PackageName = packageName
-		existingForm.PackagePrice = packagePrice
-		existingForm.ModelID = modelID
-		existingForm.ModelName = modelName
-		existingForm.SelectedAddons = selectedAddonsStr
-		existingForm.AddonsPrice = addonsPrice
-		existingForm.TotalPrice = totalPrice
-		existingForm.EventAddress = eventAddress
-		existingForm.DecorationTheme = decTheme
-		existingForm.ColorPreference = colorPref
-		existingForm.SpecialRequests = notesVal
-		existingForm.ReferencePhotoURL = refPhoto
-		existingForm.CustomAnswersJSON = string(customAnswersBytes)
-		existingForm.CustomAnswers = customAnswers
-		existingForm.SubmittedAt = time.Now()
-
-		if err := config.DB.Save(&existingForm).Error; err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Gagal memperbarui data form",
-			})
-		}
-	} else {
-		newForm := models.ClientForm{
-			ID:                fmt.Sprintf("frm_%s", uuid.New().String()[:8]),
-			AgendaID:          agenda.ID,
-			ClientName:        agenda.ClientName,
-			ClientPhone:       agenda.ClientPhone,
-			BackdropTitle:     agenda.BackdropTitle,
-			EventDateTime:     getEffectiveVal("event_date_time"),
-			MapsURL:           agenda.MapsURL,
-			PackageID:         packageID,
-			PackageName:       packageName,
-			PackagePrice:      packagePrice,
-			ModelID:           modelID,
-			ModelName:         modelName,
-			SelectedAddons:    selectedAddonsStr,
-			AddonsPrice:       addonsPrice,
-			TotalPrice:        totalPrice,
-			EventAddress:      eventAddress,
-			DecorationTheme:   decTheme,
-			ColorPreference:   colorPref,
-			SpecialRequests:   notesVal,
-			ReferencePhotoURL: refPhoto,
-			CustomAnswersJSON: string(customAnswersBytes),
-			CustomAnswers:     customAnswers,
-			SubmittedAt:       time.Now(),
-		}
-
-		if err := config.DB.Create(&newForm).Error; err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Gagal menyimpan data form",
-			})
-		}
-	}
-
-	// Aktifkan ke Agenda utama & kunci form sebagai ringkasan konfirmasi
-	agenda.IsFormDraft = false
-	agenda.FormStatus = "filled"
-	if !hasValidAgendaDate(agenda.EventDateTime) {
-		agenda.EventDateTime = time.Now().Add(24 * time.Hour)
-	}
-	agenda.UpdatedAt = time.Now()
-	if err := config.DB.Save(&agenda).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Gagal memperbarui status agenda",
-		})
-	}
-
-	// Auto-populate Pick List jika model dipilih dan belum ada item pick list
-	if modelID != "" {
-		var propCount int64
-		config.DB.Model(&models.AgendaProperty{}).Where("agenda_id = ?", agenda.ID).Count(&propCount)
-		if propCount == 0 {
-			var modelProps []models.DecorationModelProperty
-			config.DB.Where("decoration_model_id = ?", modelID).Find(&modelProps)
-			for _, mp := range modelProps {
-				item := models.AgendaProperty{
-					ID:         fmt.Sprintf("ap_%s", uuid.New().String()[:8]),
-					CompanyID:  agenda.CompanyID,
-					AgendaID:   agenda.ID,
-					PropertyID: mp.PropertyID,
-					Qty:        mp.DefaultQty,
-					Notes:      mp.Notes,
-					IsPacked:   false,
-					IsReturned: false,
-					CreatedAt:  time.Now(),
-					UpdatedAt:  time.Now(),
-				}
-				config.DB.Create(&item)
-			}
-		}
+	formRecord := models.ClientForm{
+		ID:                fmt.Sprintf("frm_%s", uuid.New().String()[:8]),
+		AgendaID:          agenda.ID,
+		ClientName:        agenda.ClientName,
+		ClientPhone:       agenda.ClientPhone,
+		BackdropTitle:     agenda.BackdropTitle,
+		EventDateTime:     getEffectiveVal("event_date_time"),
+		MapsURL:           agenda.MapsURL,
+		PackageID:         packageID,
+		PackageName:       packageName,
+		PackagePrice:      packagePrice,
+		ModelID:           modelID,
+		ModelName:         modelName,
+		SelectedAddons:    selectedAddonsStr,
+		AddonsPrice:       addonsPrice,
+		TotalPrice:        totalPrice,
+		EventAddress:      eventAddress,
+		DecorationTheme:   decTheme,
+		ColorPreference:   colorPref,
+		SpecialRequests:   notesVal,
+		ReferencePhotoURL: refPhoto,
+		CustomAnswersJSON: string(customAnswersBytes),
+		CustomAnswers:     customAnswers,
+		SubmittedAt:       time.Now(),
 	}
 
 	submitSubtotal := totalPrice + agenda.ModelAdditionalPrice
@@ -1007,11 +1031,7 @@ func SubmitClientForm(c *fiber.Ctx) error {
 		submitNet = 0
 	}
 
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"message":     "Form berhasil dikirim dan terkonfirmasi!",
-		"total_price": submitNet + agenda.TransportFee,
-		"locked":      true,
-	})
+	return formRecord, nil, submitNet + agenda.TransportFee
 }
 
 // GetClientFormByAgendaID menangani GET /api/agendas/:id/client-form (Dipanggil dari Flutter & Web)

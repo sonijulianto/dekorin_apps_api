@@ -44,9 +44,11 @@ type Company struct {
 	LogoURL         string    `gorm:"type:text" json:"logo_url"`
 	Description     string    `gorm:"type:text" json:"description"`
 	Instagram       string    `gorm:"type:varchar(100)" json:"instagram"`
-	BankInfo        string    `gorm:"type:text" json:"bank_info"`
-	InvoiceTemplate string    `gorm:"type:varchar(60);default:'template_modern_navy'" json:"invoice_template"`
-	UpdatedBy       string    `gorm:"type:varchar(50)" json:"updated_by"`
+	BankInfo          string    `gorm:"type:text" json:"bank_info"`
+	InvoiceTemplate   string    `gorm:"type:varchar(60);default:'template_modern_navy'" json:"invoice_template"`
+	FormSlug          string    `gorm:"type:varchar(100);index;default:''" json:"form_slug"`
+	StaticFormEnabled bool      `gorm:"default:true" json:"static_form_enabled"`
+	UpdatedBy         string    `gorm:"type:varchar(50)" json:"updated_by"`
 	UpdatedByName   string    `gorm:"type:varchar(100)" json:"updated_by_name"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -93,8 +95,10 @@ type UpdateCompanyRequest struct {
 	LogoURL         string `json:"logo_url"`
 	Description     string `json:"description"`
 	Instagram       string `json:"instagram"`
-	BankInfo        string `json:"bank_info"`
-	InvoiceTemplate string `json:"invoice_template"`
+	BankInfo          string `json:"bank_info"`
+	InvoiceTemplate   string `json:"invoice_template"`
+	FormSlug          string `json:"form_slug"`
+	StaticFormEnabled *bool  `json:"static_form_enabled"`
 }
 
 // PublicVendorSummary merepresentasikan ringkasan profil vendor di Direktori Pencarian Calon Pengantin
@@ -172,20 +176,24 @@ type CompanyBrand struct {
 	LogoURL         string    `gorm:"type:text" json:"logo_url"`
 	Description     string    `gorm:"type:text" json:"description"`
 	Phone           string    `gorm:"type:varchar(50)" json:"phone"`
-	Instagram       string    `gorm:"type:varchar(100)" json:"instagram"`
-	InvoiceTemplate string    `gorm:"type:varchar(60);default:''" json:"invoice_template"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	Instagram         string    `gorm:"type:varchar(100)" json:"instagram"`
+	InvoiceTemplate   string    `gorm:"type:varchar(60);default:''" json:"invoice_template"`
+	FormSlug          string    `gorm:"type:varchar(100);index;default:''" json:"form_slug"`
+	StaticFormEnabled bool      `gorm:"default:true" json:"static_form_enabled"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // CreateOrUpdateBrandRequest adalah payload untuk membuat atau mengubah sub-brand
 type CreateOrUpdateBrandRequest struct {
-	Name            string `json:"name"`
-	LogoURL         string `json:"logo_url"`
-	Description     string `json:"description"`
-	Phone           string `json:"phone"`
-	Instagram       string `json:"instagram"`
-	InvoiceTemplate string `json:"invoice_template"`
+	Name              string `json:"name"`
+	LogoURL           string `json:"logo_url"`
+	Description       string `json:"description"`
+	Phone             string `json:"phone"`
+	Instagram         string `json:"instagram"`
+	InvoiceTemplate   string `json:"invoice_template"`
+	FormSlug          string `json:"form_slug"`
+	StaticFormEnabled *bool  `json:"static_form_enabled"`
 }
 
 // UpdateInvoiceTemplateRequest adalah payload untuk mengubah pilihan template desain invoice per brand

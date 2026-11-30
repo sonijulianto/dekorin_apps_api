@@ -1917,7 +1917,7 @@ func GetPendingClientLinks(c *fiber.Ctx) error {
 	companyID := middleware.GetCompanyID(c)
 	userRole, _ := c.Locals("user_role").(string)
 
-	query := config.DB.Model(&models.Agenda{}).Where("is_form_draft = ?", true)
+	query := config.DB.Model(&models.Agenda{}).Where("is_form_draft = ? AND LOWER(COALESCE(form_status, '')) != ?", true, "filled")
 	if strings.EqualFold(userRole, "superadmin") {
 		if qComp := strings.TrimSpace(c.Query("company_id")); qComp != "" && qComp != "all" {
 			query = query.Where("company_id = ?", qComp)

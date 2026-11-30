@@ -773,17 +773,8 @@ func resolveFormConfigCompanyID(c *fiber.Ctx) string {
 	return companyID
 }
 
-// GetCompanyFormTemplates handles GET /api/company/form-config/templates?brand_id=...
-func GetCompanyFormTemplates(c *fiber.Ctx) error {
-	companyID := resolveFormConfigCompanyID(c)
-	if companyID == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Company ID tidak ditemukan",
-		})
-	}
-
-	brandID := strings.TrimSpace(c.Query("brand_id"))
-
+// GetEffectiveFormTemplates menyusun daftar seluruh template form (preset + custom) untuk company & sub-brand tertentu.
+func GetEffectiveFormTemplates(companyID, brandID string) []models.FormTemplateSummary {
 	var allRows []models.CompanyFormConfig
 	config.DB.Where("company_id = ?", companyID).Order("created_at ASC").Find(&allRows)
 
@@ -835,6 +826,21 @@ func GetCompanyFormTemplates(c *fiber.Ctx) error {
 			ShowPrice:      row.ShowPrice,
 		})
 	}
+
+	return templates
+}
+
+// GetCompanyFormTemplates handles GET /api/company/form-config/templates?brand_id=...
+func GetCompanyFormTemplates(c *fiber.Ctx) error {
+	companyID := resolveFormConfigCompanyID(c)
+	if companyID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Company ID tidak ditemukan",
+		})
+	}
+
+	brandID := strings.TrimSpace(c.Query("brand_id"))
+	templates := GetEffectiveFormTemplates(companyID, brandID)
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"message": "Berhasil mengambil daftar template jenis acara",
