@@ -2,6 +2,7 @@ package models
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -100,14 +101,80 @@ func NormalizeDiscountType(raw string) string {
 	return "amount"
 }
 
+// ParseAddonsTotalFromNotes mem-parsing total harga item tambahan dari field notes
+// dengan format tag "[Item Tambahan / Addon]:" agar konsisten dengan aplikasi Flutter.
+func ParseAddonsTotalFromNotes(rawNotes string) float64 {
+	const addonTag = "[Item Tambahan / Addon]:"
+	idx := strings.Index(rawNotes, addonTag)
+	if idx < 0 {
+		return 0
+	}
+	afterTag := strings.TrimSpace(rawNotes[idx+len(addonTag):])
+	if afterTag == "" {
+		return 0
+	}
+
+	var total float64
+	for _, line := range strings.Split(afterTag, "\n") {
+		openIdx := strings.Index(line, "(")
+		closeIdx := strings.LastIndex(line, ")")
+		if openIdx < 0 || closeIdx <= openIdx {
+			continue
+		}
+		pStr := line[openIdx+1 : closeIdx]
+		if eqIdx := strings.Index(pStr, "="); eqIdx >= 0 {
+			pStr = pStr[eqIdx+1:]
+		}
+		var digits strings.Builder
+		for _, r := range pStr {
+			if r >= '0' && r <= '9' {
+				digits.WriteRune(r)
+			}
+		}
+		if digits.Len() == 0 {
+			continue
+		}
+		if val, err := strconv.ParseFloat(digits.String(), 64); err == nil {
+			total += val
+		}
+	}
+	return total
+}
+
+// EffectivePackagePrice mengembalikan harga paket efektif (prioritas PackagePrice, fallback ClientForm.PackagePrice).
+func (a *Agenda) EffectivePackagePrice() float64 {
+	if a.PackagePrice > 0 {
+		return a.PackagePrice
+	}
+	if a.ClientForm != nil && a.ClientForm.PackagePrice > 0 {
+		return a.ClientForm.PackagePrice
+	}
+	return 0
+}
+
+// EffectiveAddonsPrice mengembalikan total harga add-on efektif (prioritas ClientForm.AddonsPrice, fallback parsing Notes).
+func (a *Agenda) EffectiveAddonsPrice() float64 {
+	if a.ClientForm != nil && a.ClientForm.AddonsPrice > 0 {
+		return a.ClientForm.AddonsPrice
+	}
+	return ParseAddonsTotalFromNotes(a.Notes)
+}
+
 // CalculateDecorSubtotal menghitung subtotal item dekorasi sebelum diskon dan tanpa ongkos transport.
 func (a *Agenda) CalculateDecorSubtotal() float64 {
-	subtotal := a.ModelAdditionalPrice
-	if a.ClientForm != nil && a.ClientForm.TotalPrice > 0 {
-		subtotal += a.ClientForm.TotalPrice
-	} else {
-		subtotal += a.PackagePrice
+	pkgPrice := a.EffectivePackagePrice()
+	addonsPrice := a.EffectiveAddonsPrice()
+
+	// Fallback untuk data ClientForm lama yang hanya mengisi TotalPrice tanpa PackagePrice/AddonsPrice
+	if pkgPrice == 0 && addonsPrice == 0 && a.ClientForm != nil && a.ClientForm.TotalPrice > 0 {
+		subtotal := a.ModelAdditionalPrice + a.ClientForm.TotalPrice
+		if subtotal < 0 {
+			return 0
+		}
+		return subtotal
 	}
+
+	subtotal := pkgPrice + a.ModelAdditionalPrice + addonsPrice
 	if subtotal < 0 {
 		return 0
 	}

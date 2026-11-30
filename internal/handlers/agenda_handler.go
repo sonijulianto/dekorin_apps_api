@@ -532,6 +532,27 @@ func buildAgendaDpUpdates(agenda models.Agenda, dpAmount float64, now time.Time)
 	}
 }
 
+// syncPaymentStatusForAgendaTotals menyinkronkan status pembayaran agenda berdasarkan total biaya efektif vs DP yang masuk.
+func syncPaymentStatusForAgendaTotals(agenda *models.Agenda) {
+	if agenda == nil {
+		return
+	}
+	totalBiaya := agenda.CalculateTotalBiaya()
+	if totalBiaya <= 0 {
+		if agenda.DpAmount <= 0 && agenda.PaymentStatus == "dp" {
+			agenda.PaymentStatus = "unpaid"
+		}
+		return
+	}
+	if agenda.DpAmount >= totalBiaya {
+		agenda.PaymentStatus = "paid"
+	} else if agenda.DpAmount > 0 {
+		agenda.PaymentStatus = "dp"
+	} else {
+		agenda.PaymentStatus = "unpaid"
+	}
+}
+
 // buildAgendaPaymentStatusUpdates menyusun kolom pembaruan status pembayaran tanpa menyentuh jadwal acara.
 func buildAgendaPaymentStatusUpdates(agenda models.Agenda, paymentStatus string, now time.Time) map[string]interface{} {
 	updates := map[string]interface{}{
@@ -1791,6 +1812,8 @@ func UpdateAgenda(c *fiber.Ctx) error {
 	if req.Notes != nil {
 		agenda.Notes = strings.TrimSpace(*req.Notes)
 	}
+	// Pastikan payment_status selalu sinkron dengan total biaya efektif (termasuk add-on/transport/diskon terbaru)
+	syncPaymentStatusForAgendaTotals(&agenda)
 	agenda.UpdatedAt = time.Now()
 
 	if err := config.DB.Save(&agenda).Error; err != nil {

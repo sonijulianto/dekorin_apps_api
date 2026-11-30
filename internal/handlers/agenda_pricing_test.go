@@ -331,3 +331,75 @@ func TestSuperadminHasMarkAgendaPaidAction(t *testing.T) {
 		}
 	}
 }
+
+func TestAgendaNotesAddonsPricingAndPaidSync(t *testing.T) {
+	notes := "Catatan klien\n\n[Item Tambahan / Addon]:\n- Bunga Segar (Rp 270.000)\n- Kursi Tiffany (2x Rp 150.000 = Rp 300.000)"
+
+	if got := models.ParseAddonsTotalFromNotes(notes); got != 570000 {
+		t.Fatalf("expected notes addons total 570000, got %.0f", got)
+	}
+
+	// Kasus persis seperti laporan user: Paket 4.100.000 + Add-on notes 570.000 + Transport 670.000 = 5.340.000
+	agenda := models.Agenda{
+		ID:           "agd_notes_addon",
+		PackageID:    "pkg_akad",
+		PackagePrice: 4100000,
+		TransportFee: 670000,
+		DpAmount:     100000,
+		Notes:        notes,
+	}
+	if got := agenda.CalculateDecorSubtotal(); got != 4670000 {
+		t.Fatalf("expected decor subtotal 4670000, got %.0f", got)
+	}
+	if got := agenda.CalculateTotalBiaya(); got != 5340000 {
+		t.Fatalf("expected total biaya 5340000, got %.0f", got)
+	}
+
+	now := time.Now()
+	updates := buildAgendaPaymentStatusUpdates(agenda, "paid", now)
+	if updates["dp_amount"] != 5340000.0 {
+		t.Fatalf("expected paid dp_amount 5340000, got %v", updates["dp_amount"])
+	}
+
+	// Kasus ClientForm ada (AddonsPrice = 0, TotalPrice = 4.100.000) tapi vendor tambah add-on di notes
+	agenda.ClientForm = &models.ClientForm{
+		PackagePrice: 4100000,
+		AddonsPrice:  0,
+		TotalPrice:   4100000,
+	}
+	if got := agenda.CalculateDecorSubtotal(); got != 4670000 {
+		t.Fatalf("expected decor subtotal with ClientForm fallback 4670000, got %.0f", got)
+	}
+	if got := agenda.CalculateTotalBiaya(); got != 5340000 {
+		t.Fatalf("expected total biaya with ClientForm fallback 5340000, got %.0f", got)
+	}
+
+	// Sinkronisasi status pembayaran saat edit agenda (harga naik setelah LUNAS)
+	editedPaid := models.Agenda{
+		ID:            "agd_edit_sync",
+		PackageID:     "pkg_akad",
+		PackagePrice:  4100000,
+		TransportFee:  670000,
+		Notes:         notes,
+		DpAmount:      4770000,
+		PaymentStatus: "paid",
+	}
+	syncPaymentStatusForAgendaTotals(&editedPaid)
+	if editedPaid.PaymentStatus != "dp" {
+		t.Fatalf("expected payment_status to drop to 'dp' when remaining > 0, got %q", editedPaid.PaymentStatus)
+	}
+
+	editedPaid.DpAmount = 0
+	editedPaid.PaymentStatus = "paid"
+	syncPaymentStatusForAgendaTotals(&editedPaid)
+	if editedPaid.PaymentStatus != "unpaid" {
+		t.Fatalf("expected payment_status to drop to 'unpaid' when dp == 0, got %q", editedPaid.PaymentStatus)
+	}
+
+	editedPaid.DpAmount = 5340000
+	editedPaid.PaymentStatus = "dp"
+	syncPaymentStatusForAgendaTotals(&editedPaid)
+	if editedPaid.PaymentStatus != "paid" {
+		t.Fatalf("expected payment_status to become 'paid' when dp >= total, got %q", editedPaid.PaymentStatus)
+	}
+}
