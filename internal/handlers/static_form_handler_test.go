@@ -206,3 +206,20 @@ func TestClientFormTemplateRendersStaticAndPendingApprovalModes(t *testing.T) {
 		t.Error("expected pending approval notice banner in locked HTML")
 	}
 }
+
+func TestGetSystemFieldValue_EventDateTimeUsesUTCWallClock(t *testing.T) {
+	wib := time.FixedZone("WIB", 7*3600)
+	// Simulasikan waktu tersimpan 10:00 UTC di DB lalu dibaca GORM ke zona waktu WIB (+07:00 -> 17:00)
+	storedUTC := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	loadedInWIB := storedUTC.In(wib)
+
+	agenda := models.Agenda{
+		EventDateTime: loadedInWIB,
+	}
+
+	got := getSystemFieldValue(agenda, "event_date_time")
+	want := "2026-12-12T10:00"
+	if got != want {
+		t.Fatalf("getSystemFieldValue(event_date_time) = %q, want %q", got, want)
+	}
+}

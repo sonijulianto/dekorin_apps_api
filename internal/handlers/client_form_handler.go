@@ -187,7 +187,7 @@ func getSystemFieldValue(agenda models.Agenda, key string) string {
 		return strings.TrimSpace(agenda.BackdropTitle)
 	case "event_date_time":
 		if hasValidAgendaDate(agenda.EventDateTime) {
-			return agenda.EventDateTime.Format("2006-01-02T15:04")
+			return agenda.EventDateTime.UTC().Format("2006-01-02T15:04")
 		}
 		return ""
 	case "event_address":
@@ -365,7 +365,8 @@ func ShowClientForm(c *fiber.Ctx) error {
 	if hasValidDate {
 		days := []string{"Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"}
 		months := []string{"", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"}
-		t := agenda.EventDateTime
+		// EventDateTime disimpan dengan wall-clock UTC agar konsisten dengan mobile app (Flutter).
+		t := agenda.EventDateTime.UTC()
 		dateFormatted = fmt.Sprintf("%s, %02d %s %d", days[t.Weekday()], t.Day(), months[t.Month()], t.Year())
 		timeFormatted = fmt.Sprintf("%02d:%02d WIB", t.Hour(), t.Minute())
 	}
