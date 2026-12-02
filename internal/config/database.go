@@ -60,6 +60,7 @@ func ConnectDB() {
 		&models.Company{},
 		&models.CompanyBrand{},
 		&models.User{},
+		&models.PasswordResetOTP{},
 		&models.Package{},
 		&models.Agenda{},
 		&models.AgendaPayment{},

@@ -28,6 +28,21 @@ type ChangePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+type ForgotPasswordRequestOTPRequest struct {
+	Phone string `json:"phone"`
+}
+
+type ForgotPasswordVerifyOTPRequest struct {
+	Phone string `json:"phone"`
+	OTP   string `json:"otp"`
+}
+
+type ForgotPasswordResetRequest struct {
+	Phone       string `json:"phone"`
+	OTP         string `json:"otp"`
+	NewPassword string `json:"new_password"`
+}
+
 // RegisterCoupleRequest adalah payload pendaftaran mandiri untuk akun Calon Pengantin
 type RegisterCoupleRequest struct {
 	FullName     string  `json:"full_name"`

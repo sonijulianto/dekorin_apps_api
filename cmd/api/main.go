@@ -98,6 +98,18 @@ func main() {
 		},
 	})
 
+	// Rate Limiter untuk OTP Lupa Password (maksimal 5 request per menit per IP)
+	otpLimiter := limiter.New(limiter.Config{
+		Max:          5,
+		Expiration:   1 * time.Minute,
+		KeyGenerator: clientIP,
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"error": "Terlalu banyak permintaan OTP. Silakan tunggu 1 menit sebelum mencoba kembali.",
+			})
+		},
+	})
+
 	// Group routes
 	api := app.Group("/api")
 	auth := api.Group("/auth")
@@ -106,6 +118,9 @@ func main() {
 	auth.Post("/login", loginLimiter, handlers.Login)
 	auth.Post("/register-couple", loginLimiter, handlers.RegisterCouple)
 	auth.Post("/register-vendor", loginLimiter, handlers.RegisterVendor)
+	auth.Post("/forgot-password/request-otp", otpLimiter, handlers.RequestForgotPasswordOTP)
+	auth.Post("/forgot-password/verify-otp", otpLimiter, handlers.VerifyForgotPasswordOTP)
+	auth.Post("/forgot-password/reset", otpLimiter, handlers.ResetPasswordWithOTP)
 	auth.Post("/change-password", middleware.Protected(), handlers.ChangePassword)
 
 	// Direktori Vendor Publik (dapat diakses oleh Calon Pengantin maupun Vendor terautentikasi)
@@ -443,6 +458,9 @@ func runLogCleanup() {
 	if res.Error == nil && res.RowsAffected > 0 {
 		log.Printf("🧹 [AutoClean] Berhasil membersihkan %d log API lama (> 30 hari)\n", res.RowsAffected)
 	}
+
+	otpCutoff := time.Now().Add(-24 * time.Hour)
+	config.DB.Where("expires_at < ?", otpCutoff).Delete(&models.PasswordResetOTP{})
 }
 
 func registerSuperadminWebRoutes(app *fiber.App, webDir string) {
