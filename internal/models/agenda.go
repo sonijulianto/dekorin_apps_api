@@ -35,10 +35,13 @@ type Agenda struct {
 	BrandDescription     string      `gorm:"type:text" json:"brand_description"`
 	EventType            string      `gorm:"type:varchar(50);index;default:''" json:"event_type"`
 	EventLabel           string      `gorm:"type:varchar(100);default:''" json:"event_label"`
-	ClientName           string      `gorm:"type:varchar(150);not null" json:"client_name"`
-	ClientPhone          string      `gorm:"type:varchar(50)" json:"client_phone"`
-	BackdropTitle        string      `gorm:"type:varchar(150)" json:"backdrop_title"`
-	EventDateTime        time.Time   `json:"event_date_time"`
+	ClientName              string      `gorm:"type:varchar(150);not null" json:"client_name"`
+	ClientPhone             string      `gorm:"type:varchar(50)" json:"client_phone"`
+	BackdropTitle           string      `gorm:"type:varchar(150)" json:"backdrop_title"`
+	BackdropPatternURL      string      `gorm:"type:text;default:''" json:"backdrop_pattern_url"`
+	BackdropPatternFilename string      `gorm:"type:varchar(255);default:''" json:"backdrop_pattern_filename"`
+	BackdropPatternUpdatedBy string     `gorm:"type:varchar(150);default:''" json:"backdrop_pattern_updated_by"`
+	EventDateTime           time.Time   `json:"event_date_time"`
 	EventAddress         string      `gorm:"type:text;default:''" json:"event_address"`
 	MapsURL              string      `gorm:"type:text" json:"maps_url"`
 	PackageID            string      `gorm:"type:varchar(50)" json:"package_id"`

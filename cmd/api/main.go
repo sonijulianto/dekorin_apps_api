@@ -222,6 +222,8 @@ func main() {
 	api.Put("/agendas/:id/payment-status", middleware.Protected(), middleware.RequireVendor(), handlers.UpdateAgendaPaymentStatus)
 	api.Put("/agendas/:id/status", middleware.Protected(), middleware.RequireVendor(), handlers.UpdateAgendaStatus)
 	api.Put("/agendas/:id/brand", middleware.Protected(), middleware.RequireVendor(), handlers.UpdateAgendaBrand)
+	api.Post("/agendas/:id/backdrop-pattern", middleware.Protected(), middleware.RequireRole("owner", "admin"), handlers.UploadAgendaBackdropPattern)
+	api.Delete("/agendas/:id/backdrop-pattern", middleware.Protected(), middleware.RequireRole("owner", "admin"), handlers.DeleteAgendaBackdropPattern)
 	api.Delete("/agendas/:id", middleware.Protected(), middleware.RequireVendor(), handlers.DeleteAgenda)
 
 	// Collaboration & Push Notification routes

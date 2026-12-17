@@ -3,6 +3,8 @@ package handlers
 import (
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -2012,6 +2014,188 @@ func UnlockAgendaForm(c *fiber.Ctx) error {
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"message": "Kunci form berhasil dibuka, client dapat mengisi ulang melalui link.",
+		"data":    agenda,
+	})
+}
+
+func isOwnerOrAdminRole(role string) bool {
+	return strings.EqualFold(role, "superadmin") ||
+		strings.EqualFold(role, "owner") ||
+		strings.EqualFold(role, "admin")
+}
+
+func resolvePublicProto(c *fiber.Ctx) string {
+	proto := strings.TrimSpace(c.Get("X-Forwarded-Proto"))
+	if proto != "" {
+		return proto
+	}
+	return c.Protocol()
+}
+
+func removeOldBackdropPatternFile(agendaID string, previousURL string) {
+	trimmed := strings.TrimSpace(previousURL)
+	if trimmed == "" {
+		return
+	}
+	marker := fmt.Sprintf("/uploads/backdrop_patterns/%s/", agendaID)
+	idx := strings.Index(trimmed, marker)
+	if idx == -1 {
+		return
+	}
+	filename := filepath.Base(trimmed[idx+len(marker):])
+	if filename == "" || filename == "." || filename == ".." {
+		return
+	}
+	target := filepath.Join("./uploads/backdrop_patterns", agendaID, filename)
+	_ = os.Remove(target)
+}
+
+// UploadAgendaBackdropPattern handles POST /api/agendas/:id/backdrop-pattern
+// Khusus Owner & Admin: menyimpan PDF pola nama backdrop ke agenda agar Crew/Staf tinggal download.
+func UploadAgendaBackdropPattern(c *fiber.Ctx) error {
+	id := strings.TrimSpace(c.Params("id"))
+	companyID := middleware.GetCompanyID(c)
+	userID := middleware.GetUserID(c)
+	userRole := middleware.GetUserRole(c)
+
+	if !isOwnerOrAdminRole(userRole) {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "Hanya Owner atau Admin yang dapat membuat dan menyimpan pola nama backdrop",
+		})
+	}
+
+	var agenda models.Agenda
+	query := config.DB.Where("id = ?", id)
+	if !strings.EqualFold(userRole, "superadmin") && companyID != "" {
+		query = query.Where("company_id = ?", companyID)
+	}
+	if err := query.First(&agenda).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Agenda tidak ditemukan",
+		})
+	}
+
+	file, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "File PDF pola nama wajib dilampirkan (field: file)",
+		})
+	}
+
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+	if ext != ".pdf" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Format file pola nama harus PDF (.pdf)",
+		})
+	}
+	if file.Size <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "File PDF kosong",
+		})
+	}
+	const maxPatternSize = 20 * 1024 * 1024 // 20 MB
+	if file.Size > maxPatternSize {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Ukuran file PDF pola nama maksimal 20 MB",
+		})
+	}
+
+	uploadDir := filepath.Join("./uploads/backdrop_patterns", agenda.ID)
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Gagal menyiapkan direktori penyimpanan pola nama",
+		})
+	}
+
+	storedName := fmt.Sprintf("pola_%d_%s.pdf", time.Now().UnixMilli(), uuid.New().String()[:6])
+	savePath := filepath.Join(uploadDir, storedName)
+	if err := c.SaveFile(file, savePath); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Gagal menyimpan file PDF pola nama: " + err.Error(),
+		})
+	}
+
+	previousURL := agenda.BackdropPatternURL
+	publicURL := fmt.Sprintf("%s://%s/uploads/backdrop_patterns/%s/%s", resolvePublicProto(c), c.Hostname(), agenda.ID, storedName)
+
+	displayName := strings.TrimSpace(file.Filename)
+	if displayName == "" {
+		displayName = storedName
+	}
+
+	updatedBy := strings.ToUpper(userRole)
+	if userID != "" {
+		var u models.User
+		if err := config.DB.Select("full_name").Where("id = ?", userID).First(&u).Error; err == nil && strings.TrimSpace(u.FullName) != "" {
+			updatedBy = strings.TrimSpace(u.FullName)
+		}
+	}
+
+	agenda.BackdropPatternURL = publicURL
+	agenda.BackdropPatternFilename = displayName
+	agenda.BackdropPatternUpdatedBy = updatedBy
+	agenda.UpdatedAt = time.Now()
+
+	if err := config.DB.Save(&agenda).Error; err != nil {
+		_ = os.Remove(savePath)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Gagal menyimpan data pola nama ke agenda: " + err.Error(),
+		})
+	}
+
+	if previousURL != "" && previousURL != publicURL {
+		removeOldBackdropPatternFile(agenda.ID, previousURL)
+	}
+
+	preloadAgendaRelations(config.DB.Model(&models.Agenda{})).Where("id = ?", agenda.ID).First(&agenda)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"message": "Pola nama backdrop berhasil disimpan ke agenda",
+		"data":    agenda,
+	})
+}
+
+// DeleteAgendaBackdropPattern handles DELETE /api/agendas/:id/backdrop-pattern
+// Khusus Owner & Admin: menghapus file PDF pola nama tersimpan dari agenda.
+func DeleteAgendaBackdropPattern(c *fiber.Ctx) error {
+	id := strings.TrimSpace(c.Params("id"))
+	companyID := middleware.GetCompanyID(c)
+	userRole := middleware.GetUserRole(c)
+
+	if !isOwnerOrAdminRole(userRole) {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "Hanya Owner atau Admin yang dapat menghapus pola nama backdrop",
+		})
+	}
+
+	var agenda models.Agenda
+	query := config.DB.Where("id = ?", id)
+	if !strings.EqualFold(userRole, "superadmin") && companyID != "" {
+		query = query.Where("company_id = ?", companyID)
+	}
+	if err := query.First(&agenda).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Agenda tidak ditemukan",
+		})
+	}
+
+	previousURL := agenda.BackdropPatternURL
+	agenda.BackdropPatternURL = ""
+	agenda.BackdropPatternFilename = ""
+	agenda.BackdropPatternUpdatedBy = ""
+	agenda.UpdatedAt = time.Now()
+
+	if err := config.DB.Save(&agenda).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Gagal menghapus pola nama dari agenda: " + err.Error(),
+		})
+	}
+
+	removeOldBackdropPatternFile(agenda.ID, previousURL)
+	preloadAgendaRelations(config.DB.Model(&models.Agenda{})).Where("id = ?", agenda.ID).First(&agenda)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"message": "Pola nama backdrop berhasil dihapus dari agenda",
 		"data":    agenda,
 	})
 }
