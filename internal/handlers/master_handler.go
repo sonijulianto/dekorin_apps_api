@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,48 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
+
+// normalizePackageEventTypes menormalkan dan menduplikasi-bersih daftar slug jenis acara pada paket.
+func normalizePackageEventTypes(raw []string) ([]string, string) {
+	seen := map[string]bool{}
+	cleaned := make([]string, 0, len(raw))
+	for _, item := range raw {
+		norm := NormalizeEventType(item)
+		if norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		cleaned = append(cleaned, norm)
+	}
+	b, err := json.Marshal(cleaned)
+	if err != nil {
+		return []string{}, "[]"
+	}
+	return cleaned, string(b)
+}
+
+// FilterPackagesByEventType menyaring daftar paket agar sesuai jenis acara aktif.
+// Paket dengan EventTypes kosong dianggap berlaku untuk semua jenis acara.
+func FilterPackagesByEventType(packages []models.Package, eventType string) []models.Package {
+	norm := NormalizeEventType(eventType)
+	if norm == "" {
+		return packages
+	}
+	filtered := make([]models.Package, 0, len(packages))
+	for _, pkg := range packages {
+		if len(pkg.EventTypes) == 0 {
+			filtered = append(filtered, pkg)
+			continue
+		}
+		for _, et := range pkg.EventTypes {
+			if NormalizeEventType(et) == norm {
+				filtered = append(filtered, pkg)
+				break
+			}
+		}
+	}
+	return filtered
+}
 
 // Helper untuk mengambil nama brand dari ID brand
 func resolveBrandName(companyID, brandID string) string {
@@ -52,18 +95,21 @@ func CreatePackage(c *fiber.Ctx) error {
 
 	brandID := strings.TrimSpace(req.BrandID)
 	brandName := resolveBrandName(companyID, brandID)
+	eventTypes, eventTypesJSON := normalizePackageEventTypes(req.EventTypes)
 
 	pkg := models.Package{
-		ID:          fmt.Sprintf("pkg_%s", uuid.New().String()[:8]),
-		CompanyID:   companyID,
-		BrandID:     brandID,
-		BrandName:   brandName,
-		Name:        strings.TrimSpace(req.Name),
-		ImageURL:    strings.TrimSpace(req.ImageURL),
-		BasePrice:   req.BasePrice,
-		Description: strings.TrimSpace(req.Description),
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		ID:             fmt.Sprintf("pkg_%s", uuid.New().String()[:8]),
+		CompanyID:      companyID,
+		BrandID:        brandID,
+		BrandName:      brandName,
+		Name:           strings.TrimSpace(req.Name),
+		ImageURL:       strings.TrimSpace(req.ImageURL),
+		BasePrice:      req.BasePrice,
+		Description:    strings.TrimSpace(req.Description),
+		EventTypesJSON: eventTypesJSON,
+		EventTypes:     eventTypes,
+		CreatedAt:      time.Now(),
+		UpdatedAt:      time.Now(),
 	}
 
 	if err := config.DB.Create(&pkg).Error; err != nil {
@@ -127,6 +173,11 @@ func UpdatePackage(c *fiber.Ctx) error {
 	pkg.ImageURL = strings.TrimSpace(req.ImageURL)
 	pkg.BasePrice = req.BasePrice
 	pkg.Description = strings.TrimSpace(req.Description)
+	if req.EventTypes != nil {
+		eventTypes, eventTypesJSON := normalizePackageEventTypes(req.EventTypes)
+		pkg.EventTypes = eventTypes
+		pkg.EventTypesJSON = eventTypesJSON
+	}
 	pkg.UpdatedAt = time.Now()
 
 	if err := config.DB.Save(&pkg).Error; err != nil {

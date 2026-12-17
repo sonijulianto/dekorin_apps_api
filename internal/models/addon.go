@@ -35,5 +35,6 @@ type CreateOrUpdatePackageRequest struct {
 	ImageURL      string              `json:"image_url"`
 	BasePrice     float64             `json:"base_price"`
 	Description   string              `json:"description"`
+	EventTypes    []string            `json:"event_types"`
 	PackageModels []PackageModelInput `json:"package_models"`
 }

@@ -527,15 +527,20 @@ func ShowStaticOrderForm(c *fiber.Ctx) error {
 		return renderStaticFormClosedHTML(c, displayName, phoneClean)
 	}
 
+	templates := GetEffectiveFormTemplates(company.ID, brandID)
+
 	rawEventType := strings.TrimSpace(c.Params("event_type"))
 	if rawEventType == "" {
 		rawEventType = strings.TrimSpace(c.Query("event"))
 	}
 	normEventType, eventTypeLabel := ResolveAgendaEventTypeAndLabel(company.ID, brandID, rawEventType, "")
+	if normEventType == "" && len(templates) > 0 {
+		normEventType = templates[0].EventType
+		eventTypeLabel = templates[0].EventLabel
+	}
 
 	formCfg, _ := GetEffectiveFormConfig(company.ID, brandID, normEventType)
-	templates := GetEffectiveFormTemplates(company.ID, brandID)
-	packagesList, modelsList, addonsList := loadFormCatalog(company.ID, brandID)
+	packagesList, modelsList, addonsList := loadFormCatalog(company.ID, brandID, normEventType)
 
 	initialValues := map[string]string{}
 	var activeFields []models.FormFieldDefinition

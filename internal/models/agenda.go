@@ -1,10 +1,13 @@
 package models
 
 import (
+	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Package mewakili master data paket dekorasi
@@ -16,11 +19,24 @@ type Package struct {
 	Name          string                   `gorm:"type:varchar(150);not null" json:"name"`
 	ImageURL      string                   `gorm:"type:text" json:"image_url"`
 	Description   string                   `gorm:"type:text" json:"description"`
-	BasePrice     float64                  `gorm:"type:decimal(15,2);not null;default:0" json:"base_price"`
-	SortOrder     int                      `gorm:"type:int;default:0" json:"sort_order"`
-	PackageModels []PackageDecorationModel `gorm:"foreignKey:PackageID" json:"package_models,omitempty"`
-	CreatedAt     time.Time                `json:"created_at"`
-	UpdatedAt     time.Time                `json:"updated_at"`
+	BasePrice      float64                  `gorm:"type:decimal(15,2);not null;default:0" json:"base_price"`
+	SortOrder      int                      `gorm:"type:int;default:0" json:"sort_order"`
+	EventTypesJSON string                   `gorm:"type:text;default:'[]'" json:"-"`
+	EventTypes     []string                 `gorm:"-" json:"event_types"`
+	PackageModels  []PackageDecorationModel `gorm:"foreignKey:PackageID" json:"package_models,omitempty"`
+	CreatedAt      time.Time                `json:"created_at"`
+	UpdatedAt      time.Time                `json:"updated_at"`
+}
+
+// AfterFind otomatis mengurai EventTypesJSON menjadi slice EventTypes
+func (p *Package) AfterFind(tx *gorm.DB) error {
+	if p.EventTypesJSON != "" {
+		_ = json.Unmarshal([]byte(p.EventTypesJSON), &p.EventTypes)
+	}
+	if p.EventTypes == nil {
+		p.EventTypes = []string{}
+	}
+	return nil
 }
 
 // Agenda mewakili item booking/jadwal acara

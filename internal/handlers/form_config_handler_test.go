@@ -303,3 +303,50 @@ func TestCategorySpecificDefaultFormFields(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterPackagesByEventTypeAndBuiltInOrder(t *testing.T) {
+	// 1. Pastikan template "Umum" ("") sudah tidak ada di builtInEventTypeOrder
+	for _, et := range builtInEventTypeOrder {
+		if et == "" {
+			t.Fatalf("builtInEventTypeOrder should not include empty ('Umum') event_type")
+		}
+	}
+
+	// 2. Normalisasi & deduplikasi event_types pada paket
+	normList, normJSON := normalizePackageEventTypes([]string{"Lamaran", "engagement", "wedding", "", "umum", "custom_siraman"})
+	if len(normList) != 3 || normList[0] != "lamaran" || normList[1] != "wedding" || normList[2] != "custom_siraman" {
+		t.Fatalf("Unexpected normalized event types: %v (json=%s)", normList, normJSON)
+	}
+
+	// 3. Filter paket sesuai jenis acara (paket tanpa tag = tampil di semua acara)
+	allPkgs := []models.Package{
+		{ID: "pkg_all", Name: "Paket Umum", EventTypes: []string{}},
+		{ID: "pkg_lamaran", Name: "Paket Silver Lamaran", EventTypes: []string{"lamaran", "aqiqah"}},
+		{ID: "pkg_wedding", Name: "Full Package Akad", EventTypes: []string{"wedding"}},
+	}
+
+	lamaranPkgs := FilterPackagesByEventType(allPkgs, "lamaran")
+	if len(lamaranPkgs) != 2 || lamaranPkgs[0].ID != "pkg_all" || lamaranPkgs[1].ID != "pkg_lamaran" {
+		t.Fatalf("Expected pkg_all + pkg_lamaran for lamaran, got %+v", lamaranPkgs)
+	}
+
+	weddingPkgs := FilterPackagesByEventType(allPkgs, "wedding")
+	if len(weddingPkgs) != 2 || weddingPkgs[0].ID != "pkg_all" || weddingPkgs[1].ID != "pkg_wedding" {
+		t.Fatalf("Expected pkg_all + pkg_wedding for wedding, got %+v", weddingPkgs)
+	}
+
+	bdayPkgs := FilterPackagesByEventType(allPkgs, "birthday")
+	if len(bdayPkgs) != 1 || bdayPkgs[0].ID != "pkg_all" {
+		t.Fatalf("Expected only pkg_all for birthday, got %+v", bdayPkgs)
+	}
+
+	// Jika semua paket bertag dan tidak ada yg cocok -> kosong (0 paket)
+	strictPkgs := []models.Package{
+		{ID: "pkg_lamaran", Name: "Paket Silver Lamaran", EventTypes: []string{"lamaran"}},
+		{ID: "pkg_wedding", Name: "Full Package Akad", EventTypes: []string{"wedding"}},
+	}
+	aqiqahPkgs := FilterPackagesByEventType(strictPkgs, "aqiqah")
+	if len(aqiqahPkgs) != 0 {
+		t.Fatalf("Expected 0 packages for aqiqah, got %+v", aqiqahPkgs)
+	}
+}

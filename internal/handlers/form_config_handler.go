@@ -19,7 +19,7 @@ import (
 
 var nonAlphaNumUnderscoreRe = regexp.MustCompile(`[^a-z0-9_]+`)
 
-var builtInEventTypeOrder = []string{"", "wedding", "lamaran", "birthday", "aqiqah"}
+var builtInEventTypeOrder = []string{"wedding", "lamaran", "birthday", "aqiqah"}
 
 var builtInEventTypeLabels = map[string]string{
 	"":         "Umum (Default)",

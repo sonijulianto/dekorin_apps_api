@@ -486,6 +486,10 @@ func GetPackages(c *fiber.Ctx) error {
 		})
 	}
 
+	if qEventType := strings.TrimSpace(c.Query("event_type")); qEventType != "" {
+		packages = FilterPackagesByEventType(packages, qEventType)
+	}
+
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"message": "Berhasil mengambil master paket",
 		"data":    packages,

@@ -15,6 +15,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // BookingDetailViewData adalah data yang dipassing ke halaman web /form/:token (Form Dinamis & Ringkasan Konfirmasi)
@@ -99,18 +100,21 @@ func cleanPhoneForWhatsApp(raw string) string {
 	return clean
 }
 
-func loadFormCatalog(companyID, brandID string) ([]models.Package, []models.DecorationModel, []models.Addon) {
+func loadFormCatalog(companyID, brandID, eventType string) ([]models.Package, []models.DecorationModel, []models.Addon) {
 	var packagesList []models.Package
 	var modelsList []models.DecorationModel
 	var addonsList []models.Addon
 
-	pkgQuery := config.DB.Preload("PackageModels").Where("company_id = ?", companyID)
+	pkgQuery := config.DB.Preload("PackageModels", func(db *gorm.DB) *gorm.DB {
+		return db.Order("sort_order ASC, created_at ASC")
+	}).Where("company_id = ?", companyID)
 	if brandID != "" {
 		pkgQuery = pkgQuery.Where("brand_id = ? OR brand_id = '' OR brand_id IS NULL", brandID)
 	} else {
 		pkgQuery = pkgQuery.Where("brand_id = '' OR brand_id IS NULL")
 	}
 	pkgQuery.Order("sort_order ASC, created_at ASC").Find(&packagesList)
+	packagesList = FilterPackagesByEventType(packagesList, eventType)
 
 	modQuery := config.DB.Where("company_id = ?", companyID)
 	if brandID != "" {
@@ -420,7 +424,7 @@ func ShowClientForm(c *fiber.Ctx) error {
 	var addonsList []models.Addon
 
 	if !isLocked {
-		packagesList, modelsList, addonsList = loadFormCatalog(agenda.CompanyID, agenda.BrandID)
+		packagesList, modelsList, addonsList = loadFormCatalog(agenda.CompanyID, agenda.BrandID, agenda.EventType)
 	}
 
 	// Siapkan nilai awal untuk setiap field aktif agar pre-filled saat client mengisi
@@ -807,6 +811,31 @@ func applyClientFormSubmission(agenda *models.Agenda, formCfg models.CompanyForm
 			continue
 		}
 		if strings.TrimSpace(getEffectiveVal(f.Key)) == "" {
+			if f.Key == "package_id" {
+				availPkgs, _, _ := loadFormCatalog(agenda.CompanyID, agenda.BrandID, agenda.EventType)
+				if len(availPkgs) == 0 {
+					continue
+				}
+			}
+			if f.Key == "model_id" {
+				availPkgs, availModels, _ := loadFormCatalog(agenda.CompanyID, agenda.BrandID, agenda.EventType)
+				selectedPkgID := strings.TrimSpace(getEffectiveVal("package_id"))
+				if len(availModels) == 0 {
+					continue
+				}
+				if selectedPkgID != "" {
+					var matchedPkg *models.Package
+					for i := range availPkgs {
+						if availPkgs[i].ID == selectedPkgID {
+							matchedPkg = &availPkgs[i]
+							break
+						}
+					}
+					if matchedPkg != nil && len(matchedPkg.PackageModels) == 0 {
+						continue
+					}
+				}
+			}
 			missingRequired = append(missingRequired, f.Label)
 		}
 	}

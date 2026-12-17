@@ -173,6 +173,7 @@
     const IS_STATIC_MODE = {{.IsStaticMode}};
     const ORDER_SLUG = "{{.OrderSlug}}";
     const CURRENT_EVENT_TYPE = "{{.EventType}}";
+    const CURRENT_EVENT_LABEL = "{{.EventTypeLabel}}";
     const EVENT_TEMPLATES = {{.EventTemplatesJSON}} || [];
     const SHOW_PRICE = {{.ShowPrice}};
     const FIELDS_CONFIG = {{.FieldsJSON}} || [];
@@ -347,7 +348,10 @@
           `;
         } else if (f.type === 'package_picker') {
           if (PACKAGES_DATA.length === 0) {
-            inputHtml = `<p class="text-xs text-slate-400 italic">Daftar paket belum tersedia.</p>`;
+            const emptyPkgMsg = CURRENT_EVENT_LABEL
+              ? `Belum ada paket khusus untuk acara ${escapeHtml(CURRENT_EVENT_LABEL)}. Anda tetap dapat melanjutkan pengisian formulir.`
+              : 'Daftar paket belum tersedia.';
+            inputHtml = `<div class="p-3.5 rounded-2xl border border-dashed border-[#D4A574]/40 bg-[#FAF7F2] text-xs text-slate-500 flex items-center gap-2.5"><i class="fi fi-rr-info text-[#C59563] text-sm shrink-0"></i><span>${emptyPkgMsg}</span></div>`;
           } else {
             inputHtml = `<div class="space-y-2.5">` + PACKAGES_DATA.map(pkg => {
               const isSelected = formState.selectedPackageId === pkg.id;
@@ -371,17 +375,18 @@
             }).join('') + `</div>`;
           }
         } else if (f.type === 'model_picker') {
-          if (MODELS_DATA.length === 0) {
+          const modelState = getAvailableModelsForForm();
+          if (modelState.state === 'need_package') {
+            inputHtml = `<div class="p-3.5 rounded-2xl border border-dashed border-[#D4A574]/40 bg-[#FAF7F2] text-xs text-slate-500 flex items-center gap-2.5"><i class="fi fi-rr-info text-[#C59563] text-sm shrink-0"></i><span>Pilih paket dekorasi terlebih dahulu untuk melihat pilihan model yang tersedia.</span></div>`;
+          } else if (modelState.state === 'empty_package_models') {
+            const pkgName = modelState.activePkg ? escapeHtml(modelState.activePkg.name) : 'ini';
+            inputHtml = `<div class="p-3.5 rounded-2xl border border-dashed border-[#D4A574]/40 bg-[#FAF7F2] text-xs text-slate-500 flex items-center gap-2.5"><i class="fi fi-rr-info text-[#C59563] text-sm shrink-0"></i><span>Belum ada model khusus untuk paket ${pkgName}. Anda tetap dapat melanjutkan pengisian formulir.</span></div>`;
+          } else if (modelState.models.length === 0) {
             inputHtml = `<p class="text-xs text-slate-400 italic">Daftar model dekorasi belum tersedia.</p>`;
           } else {
-            // Cek harga tambahan model jika terkait dengan paket terpilih, atau harga dasar model jika tanpa paket
-            const activePkg = PACKAGES_DATA.find(p => p.id === formState.selectedPackageId);
-            const hasActivePkg = !!activePkg;
-            const pmMap = {};
-            if (activePkg && activePkg.package_models) {
-              activePkg.package_models.forEach(pm => { pmMap[pm.decoration_model_id] = pm.additional_price || 0; });
-            }
-            inputHtml = `<div class="grid grid-cols-2 gap-2.5">` + MODELS_DATA.map(m => {
+            const hasActivePkg = !!modelState.activePkg;
+            const pmMap = modelState.pmMap;
+            inputHtml = `<div class="grid grid-cols-2 gap-2.5">` + modelState.models.map(m => {
               const isSelected = formState.selectedModelId === m.id;
               const extraPrice = pmMap[m.id] || 0;
               const standalonePrice = Number(m.price || 0);
@@ -488,9 +493,74 @@
       renderDynamicForm();
     }
 
+    function getAvailableModelsForForm() {
+      const hasPackagePicker = FIELDS_CONFIG.some(f => f.type === 'package_picker') && PACKAGES_DATA.length > 0;
+      if (!hasPackagePicker) {
+        return {
+          state: MODELS_DATA.length > 0 ? 'ready' : 'empty',
+          models: MODELS_DATA,
+          activePkg: null,
+          pmMap: {}
+        };
+      }
+
+      const activePkg = PACKAGES_DATA.find(p => p.id === formState.selectedPackageId) || null;
+      if (!activePkg) {
+        return {
+          state: 'need_package',
+          models: [],
+          activePkg: null,
+          pmMap: {}
+        };
+      }
+
+      const links = Array.isArray(activePkg.package_models) ? [...activePkg.package_models] : [];
+      links.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+
+      const modelById = {};
+      MODELS_DATA.forEach(m => { modelById[m.id] = m; });
+
+      const pmMap = {};
+      const linkedModels = [];
+      const seen = {};
+      links.forEach(pm => {
+        const mid = pm.decoration_model_id;
+        if (mid && modelById[mid] && !seen[mid]) {
+          seen[mid] = true;
+          pmMap[mid] = pm.additional_price || 0;
+          linkedModels.push(modelById[mid]);
+        }
+      });
+
+      if (linkedModels.length === 0) {
+        return {
+          state: 'empty_package_models',
+          models: [],
+          activePkg,
+          pmMap
+        };
+      }
+
+      return {
+        state: 'ready',
+        models: linkedModels,
+        activePkg,
+        pmMap
+      };
+    }
+
     function selectClientPackage(pkgId) {
       formState.selectedPackageId = formState.selectedPackageId === pkgId ? '' : pkgId;
       formState.values['package_id'] = formState.selectedPackageId;
+
+      if (formState.selectedModelId) {
+        const avail = getAvailableModelsForForm().models;
+        const stillValid = avail.some(m => m.id === formState.selectedModelId);
+        if (!stillValid) {
+          formState.selectedModelId = '';
+          formState.values['model_id'] = '';
+        }
+      }
       renderDynamicForm();
     }
 
@@ -589,8 +659,14 @@
       FIELDS_CONFIG.forEach(f => {
         if (f.is_required) {
           let val = (formState.values[f.key] || '').trim();
-          if (f.key === 'package_id') val = formState.selectedPackageId;
-          if (f.key === 'model_id') val = formState.selectedModelId;
+          if (f.key === 'package_id') {
+            if (PACKAGES_DATA.length === 0) return;
+            val = formState.selectedPackageId;
+          }
+          if (f.key === 'model_id') {
+            if (getAvailableModelsForForm().models.length === 0) return;
+            val = formState.selectedModelId;
+          }
           if (f.key === 'addons') val = Object.keys(formState.addonQtyMap).length > 0 ? 'selected' : '';
           if (!val) {
             missing.push(f);
